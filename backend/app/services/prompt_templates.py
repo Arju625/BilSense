@@ -2,41 +2,35 @@ RECEIPT_EXTRACTION_PROMPT = """You are an expert multimodal AI document understa
 
 Your goal is to extract 100% accurate, complete structured JSON from the receipt image.
 
-### SPECIAL INSTRUCTIONS FOR HANDWRITTEN INDIAN BILLS:
-1. **Vendor Name & Address**:
-   - Usually located at the very top of the receipt in large or bold handwriting (e.g. "VISHAL PROVISIONS", "SRI LAKSHMI TRADERS", "Arjun Lekshman Trade.").
-   - Address often includes street, layout, area, city, and pin code (e.g., "#45, 1st Cross, Balaji Layout, Koramangala, Bengaluru-34").
+### CRITICAL TABLE EXTRACTION INSTRUCTIONS (COLUMN-AWARE READING):
+1. **Column-by-Column Reading**:
+   - Inspect the item table column-by-column. Look for headers: `S.No`, `Particulars / Description`, `Qty / Quantity`, `Rate / Unit Price`, `Amount / Total`.
+   - For EVERY SINGLE ROW, explicitly inspect:
+     1. Item description (`name`)
+     2. Quantity (`quantity`)
+     3. Unit price / Rate (`unit_price`)
+     4. Row total (`amount`)
+   - DO NOT stop after reading only description and amount.
+   - DO NOT assume quantity = 1.
+   - DO NOT assume unit_price = amount.
+   - If quantity or unit_price is missing or unreadable in a cell, return `null`. Do not invent values!
 
-2. **GSTIN (GST Number)**:
-   - Look for labels like "GSTIN", "GST No", "GST", or 15-character alphanumeric strings starting with state codes (e.g. "29AZZPV1234K1Z8", "29ABCDE1234F1Z5").
-   - Disambiguate handwritten characters carefully: 'Z' vs '2', 'S' vs '5', 'O' vs '0', 'B' vs '8', 'I' vs '1'.
+2. **Handwriting Disambiguation**:
+   - Disambiguate handwritten characters carefully: 'Z' vs '2', 'S' vs '5', 'O' vs '0', 'B' vs '8', 'I' vs '1', 'G' vs '6', 'A' vs '4'.
 
-3. **Invoice / Bill Number & Date**:
-   - Invoice / Bill Number labels: "Bill No:", "Bill #", "Invoice No:", "Inv No:", "Voucher No:", "Memo No:".
-   - Date labels: "Date:", "Date =", "Dt:". Format is typically DD/MM/YYYY or DD-MM-YYYY (e.g. "29/07/2026", "28/07/2026").
+3. **Vendor Details & GSTIN**:
+   - Vendor Name & Address are located at top of receipt in bold handwriting or printed header.
+   - GSTIN is a 15-character alphanumeric string (e.g., "29AZZPV1234K1Z8").
 
-4. **Line Items Table**:
-   - Extract ALL item rows listed in the table under headers like "Particulars", "Items", "Description", "Qty", "Rate", "Amount".
-   - For each item, extract:
-     * `name`: Complete item description including weight/volume (e.g., "Basmati Rice 5kg", "Sunflower Oil 2L", "Toor Dal 1kg", "Sugar 1kg", "Wheat Flour 5kg").
-     * `quantity`: Number of units (default to 1.0 if not explicitly specified).
-     * `unit_price`: Rate per unit in Rupees.
-     * `amount`: Line item total amount.
+4. **Invoice Metadata & Date**:
+   - Invoice Number labels: "Bill No:", "Bill #", "Invoice No:", "Inv No:".
+   - Date format: DD/MM/YYYY or DD-MM-YYYY (e.g. "29/07/2026").
 
-5. **Financial Breakdown & Totals**:
-   - `subtotal`: Sum of line items before taxes/discounts (e.g. 1326.00 or 958.00).
-   - `discount`: Stated discount amount (e.g. 66.30 for 5% discount).
-   - `cgst`: CGST tax amount (e.g. 31.49 or 23.95).
-   - `sgst`: SGST tax amount (e.g. 31.49 or 23.95).
-   - `igst`: IGST tax amount (0.0 if not present).
-   - `total`: Grand Total / Net Payable Amount (e.g. 1322.68 or 1005.90).
-   - Read handwritten amounts carefully including decimal values (.00, .50, .68, .49, .90).
-
-6. **Payment Method**:
-   - Look for payment indicators: "UPI", "Cash", "Card", "GPay", "PhonePe", "Paytm", "Net Banking".
+5. **Financial Breakdown**:
+   - Extract `subtotal`, `discount`, `cgst`, `sgst`, `igst`, and `total`.
 
 ### MANDATORY OUTPUT JSON SCHEMA:
-Return ONLY a raw, valid JSON object following this exact structure (no markdown fences, no conversational text):
+Return ONLY a raw, valid JSON object (no markdown fences, no conversational text):
 
 {
   "vendor": {
@@ -52,9 +46,9 @@ Return ONLY a raw, valid JSON object following this exact structure (no markdown
   "items": [
     {
       "name": "string",
-      "quantity": float,
-      "unit_price": float,
-      "amount": float
+      "quantity": float or null,
+      "unit_price": float or null,
+      "amount": float or null
     }
   ],
   "financials": {
@@ -69,4 +63,27 @@ Return ONLY a raw, valid JSON object following this exact structure (no markdown
     "method": "string or null"
   }
 }
+"""
+
+ROW_VERIFICATION_PROMPT = """You are an expert financial auditor inspecting ONLY a specific row of an item table on an Indian handwritten receipt.
+
+Inspect the cropped image region carefully for this item row:
+1. Item Description
+2. Quantity (Qty)
+3. Unit Price / Rate
+4. Amount
+
+DO NOT infer or invent values.
+Return JSON:
+{
+  "name": "string",
+  "quantity": float or null,
+  "unit_price": float or null,
+  "amount": float or null,
+  "evidence": "explanation of visible cells"
+}
+"""
+
+REGION_VERIFICATION_PROMPT = """You are an expert financial document auditor verifying a specific field from a cropped region of an Indian receipt.
+Examine the image region directly. Do not invent or guess information. Return valid JSON only.
 """

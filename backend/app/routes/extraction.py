@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.receipt import Receipt
@@ -18,6 +18,12 @@ def preprocess_receipt(receipt_id: str, db: Session = Depends(get_db)):
         prep_rel, prep_abs, prep_metrics = preprocessing_service.preprocess(receipt.storage_path, receipt.filename)
         q_score, difficulty, diff_metrics = difficulty_service.analyze_difficulty(prep_abs)
 
+        if diff_metrics.get("classification") == "unusable":
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded receipt image is completely unreadable or blurred. Please upload a clearer photograph."
+            )
+
         receipt.preprocessed_path = prep_rel
         receipt.quality_score = q_score
         receipt.difficulty = difficulty
@@ -35,16 +41,22 @@ def preprocess_receipt(receipt_id: str, db: Session = Depends(get_db)):
             "difficulty": receipt.difficulty,
             "quality_metrics": receipt.quality_metrics
         }
+    except HTTPException as he:
+        raise he
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Preprocessing error: {str(e)}")
 
 @router.post("/{receipt_id}/extract")
-def extract_receipt(receipt_id: str, enable_routing: bool = False, db: Session = Depends(get_db)):
+def extract_receipt(
+    receipt_id: str,
+    enable_routing: bool = False,
+    debug: bool = Query(False, description="Enable developer debug output"),
+    db: Session = Depends(get_db)
+):
     receipt = db.query(Receipt).filter(Receipt.id == receipt_id).first()
     if not receipt:
         raise HTTPException(status_code=404, detail="Receipt not found")
 
-    # If not preprocessed yet, do it automatically
     if not receipt.preprocessed_path:
         try:
             prep_rel, prep_abs, prep_metrics = preprocessing_service.preprocess(receipt.storage_path, receipt.filename)
@@ -54,14 +66,21 @@ def extract_receipt(receipt_id: str, enable_routing: bool = False, db: Session =
             receipt.difficulty = difficulty
             receipt.quality_metrics = {**prep_metrics, **diff_metrics}
             db.commit()
-        except Exception as e:
-            pass # proceed with original image if prep fails
+        except Exception:
+            pass
 
     res = extraction_service.process_receipt_extraction(db, receipt, enable_routing=enable_routing)
+    if not debug:
+        res.pop("debug_data", None)
+
     return res
 
 @router.get("/{receipt_id}/result")
-def get_receipt_result(receipt_id: str, db: Session = Depends(get_db)):
+def get_receipt_result(
+    receipt_id: str,
+    debug: bool = Query(False, description="Include debug data"),
+    db: Session = Depends(get_db)
+):
     receipt = db.query(Receipt).filter(Receipt.id == receipt_id).first()
     if not receipt:
         raise HTTPException(status_code=404, detail="Receipt not found")
@@ -72,7 +91,7 @@ def get_receipt_result(receipt_id: str, db: Session = Depends(get_db)):
     ext = receipt.extraction
     models = receipt.model_predictions
 
-    return {
+    response_data = {
         "receipt_id": receipt.id,
         "status": receipt.status,
         "difficulty": receipt.difficulty,
@@ -95,3 +114,12 @@ def get_receipt_result(receipt_id: str, db: Session = Depends(get_db)):
             } for m in models
         ]
     }
+
+    if debug:
+        response_data["debug_data"] = {
+            "quality_metrics": receipt.quality_metrics,
+            "raw_models": [m.raw_response for m in models],
+            "validation": ext.validation_results
+        }
+
+    return response_data

@@ -7,7 +7,7 @@ import { ModelComparison } from '../components/ModelComparison';
 import { ValidationResults } from '../components/ValidationResults';
 import { ConfidenceBadge, ZohoSyncStatus } from '../components/ConfidenceBadge';
 import { ReviewPanel } from '../components/ReviewPanel';
-import { RefreshCw, CheckCircle, ShieldAlert } from 'lucide-react';
+import { RefreshCw, CheckCircle, ShieldAlert, Bug, ChevronDown, ChevronUp, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 export default function Review() {
   const [searchParams] = useSearchParams();
@@ -16,6 +16,7 @@ export default function Review() {
   const [receiptData, setReceiptData] = useState(null);
   const [detailData, setDetailData] = useState(null);
   const [mode, setMode] = useState('view'); // view or edit
+  const [showDebug, setShowDebug] = useState(false);
   const [syncingZoho, setSyncingZoho] = useState(false);
   const [zohoMessage, setZohoMessage] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -86,6 +87,9 @@ export default function Review() {
     );
   }
 
+  const fieldsNeedingReview = receiptData.fields_needing_review || [];
+  const completeness = Math.round((receiptData.completeness_score ?? 0.8) * 100);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -97,7 +101,7 @@ export default function Review() {
             <ZohoSyncStatus status={detailData?.status} />
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Status: <span className="uppercase font-semibold text-sky-400">{receiptData.status}</span> | Difficulty: <span className="uppercase font-semibold text-amber-400">{receiptData.difficulty}</span>
+            Status: <span className="uppercase font-semibold text-sky-400">{receiptData.status}</span> | Overall Confidence: <span className="font-semibold text-white font-mono">{Math.round((receiptData.confidence_score || 0) * 100)}%</span> | Completeness: <span className="font-semibold text-emerald-400 font-mono">{completeness}%</span>
           </p>
         </div>
 
@@ -124,6 +128,26 @@ export default function Review() {
         <div className="bg-sky-500/10 border border-sky-500/30 text-sky-300 p-3 rounded-xl text-xs font-medium flex items-center space-x-2">
           <CheckCircle className="w-4 h-4 text-sky-400 shrink-0" />
           <span>{zohoMessage}</span>
+        </div>
+      )}
+
+      {/* Accuracy Signals & Fields Needing Review Banner */}
+      {fieldsNeedingReview.length > 0 && (
+        <div className="bg-amber-500/10 border border-amber-500/20 p-4 rounded-2xl space-y-2 text-xs">
+          <div className="flex items-center justify-between text-amber-300 font-bold">
+            <div className="flex items-center space-x-2">
+              <AlertCircle className="w-4 h-4" />
+              <span>Fields Requiring Human Verification ({fieldsNeedingReview.length})</span>
+            </div>
+            <span className="font-mono text-[11px] text-amber-400">Completeness: {completeness}%</span>
+          </div>
+          <div className="flex flex-wrap gap-2 pt-1">
+            {fieldsNeedingReview.map((f, i) => (
+              <span key={i} className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono text-[11px]">
+                ⚠ {f}
+              </span>
+            ))}
+          </div>
         </div>
       )}
 
@@ -155,16 +179,51 @@ export default function Review() {
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <h3 className="text-sm font-bold text-slate-200">Consensus Extraction Summary</h3>
                 <span className="text-[11px] text-slate-400">
-                  Consensus Agreement: {Math.round((receiptData.consensus_details?.overall_agreement_ratio || 0.8) * 100)}%
+                  Model Agreement: {Math.round((receiptData.accuracy_signals?.model_agreement || 0.8) * 100)}% | Completeness: {completeness}%
                 </span>
               </div>
 
-              <ExtractionTable data={receiptData.final_extraction} />
+              <ExtractionTable
+                data={receiptData.final_extraction}
+                fieldConfidence={receiptData.field_confidence}
+              />
             </div>
           )}
 
           <ModelComparison predictions={receiptData.model_predictions} />
         </div>
+      </div>
+
+      {/* Developer Debug Mode Drawer */}
+      <div className="glass-card p-4 rounded-2xl border border-slate-800 space-y-4 text-xs">
+        <button
+          onClick={() => setShowDebug(!showDebug)}
+          className="w-full flex items-center justify-between text-slate-400 hover:text-slate-200 font-semibold"
+        >
+          <div className="flex items-center space-x-2">
+            <Bug className="w-4 h-4 text-amber-400" />
+            <span className="text-slate-200">Developer Debug & Pipeline Audit Drawer</span>
+          </div>
+          {showDebug ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+        </button>
+
+        {showDebug && (
+          <div className="space-y-4 pt-3 border-t border-slate-800 font-mono text-[11px]">
+            <div>
+              <h5 className="text-sky-400 font-bold mb-1 uppercase">Targeted Second-Pass Verification Corrections:</h5>
+              <pre className="bg-slate-950 p-3 rounded-xl border border-slate-800 overflow-x-auto text-slate-300">
+                {JSON.stringify(receiptData.second_pass_corrections || [], null, 2)}
+              </pre>
+            </div>
+
+            <div>
+              <h5 className="text-emerald-400 font-bold mb-1 uppercase">OCR Evidence Signal Output:</h5>
+              <pre className="bg-slate-950 p-3 rounded-xl border border-slate-800 overflow-x-auto text-slate-300">
+                {JSON.stringify(receiptData.ocr_evidence || {}, null, 2)}
+              </pre>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

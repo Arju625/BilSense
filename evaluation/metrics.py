@@ -1,4 +1,5 @@
 import numpy as np
+from typing import Tuple
 
 def calculate_cer(predicted: str, ground_truth: str) -> float:
     """
@@ -6,9 +7,7 @@ def calculate_cer(predicted: str, ground_truth: str) -> float:
     """
     if not ground_truth and not predicted:
         return 0.0
-    if not ground_truth:
-        return 1.0
-    if not predicted:
+    if not ground_truth or not predicted:
         return 1.0
 
     p, g = str(predicted).lower(), str(ground_truth).lower()
@@ -31,9 +30,6 @@ def calculate_cer(predicted: str, ground_truth: str) -> float:
     return float(dp[len(g)][len(p)]) / max(1, len(g))
 
 def calculate_field_accuracy(pred_dict: dict, gt_dict: dict) -> float:
-    """
-    Compares leaf fields between predicted and ground truth.
-    """
     matches = 0
     total = 0
 
@@ -53,3 +49,35 @@ def calculate_field_accuracy(pred_dict: dict, gt_dict: dict) -> float:
 
     traverse(pred_dict, gt_dict)
     return (matches / total) if total > 0 else 1.0
+
+def calculate_precision_recall_f1(pred_dict: dict, gt_dict: dict) -> Tuple[float, float, float]:
+    tp = 0
+    fp = 0
+    fn = 0
+
+    def traverse(p, g):
+        nonlocal tp, fp, fn
+        if isinstance(g, dict) and isinstance(p, dict):
+            for k in g:
+                traverse(p.get(k), g.get(k))
+        elif isinstance(g, list) and isinstance(p, list):
+            for i in range(len(g)):
+                p_item = p[i] if i < len(p) else None
+                traverse(p_item, g[i])
+        else:
+            if g is not None and p is not None:
+                if p == g or (isinstance(p, (int, float)) and isinstance(g, (int, float)) and abs(p - g) <= 1.0):
+                    tp += 1
+                else:
+                    fp += 1
+                    fn += 1
+            elif g is not None and p is None:
+                fn += 1
+            elif g is None and p is not None:
+                fp += 1
+
+    traverse(pred_dict, gt_dict)
+    precision = tp / max(1, tp + fp)
+    recall = tp / max(1, tp + fn)
+    f1 = (2 * precision * recall) / max(1e-6, precision + recall)
+    return round(precision, 4), round(recall, 4), round(f1, 4)

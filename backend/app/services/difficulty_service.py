@@ -5,74 +5,107 @@ from app.services.storage_service import storage_service
 from app.utils.logger import logger
 
 class DifficultyService:
-    def __init__(self, blur_threshold: float = 100.0, low_bright_threshold: float = 60.0, high_bright_threshold: float = 200.0):
-        self.blur_threshold = blur_threshold
-        self.low_bright_threshold = low_bright_threshold
-        self.high_bright_threshold = high_bright_threshold
-
     def analyze_difficulty(self, image_path: str) -> Tuple[float, str, Dict[str, Any]]:
         """
-        Calculates image quality metrics:
-        - blur (Laplacian variance)
-        - brightness (mean intensity)
-        - contrast (std dev intensity)
-        - resolution (pixel count)
-        - rotation/skew estimate
-        Returns (quality_score [0.0 - 1.0], difficulty_label ['easy', 'medium', 'hard'], metrics_dict)
+        Calculates smart image quality analysis metrics:
+        - resolution_score
+        - blur_score
+        - brightness_score
+        - contrast_score
+        - noise_score
+        - overall_quality
+        Classifies image into: ['excellent', 'good', 'acceptable', 'poor', 'unusable']
         """
         abs_path = storage_service.get_absolute_path(image_path)
         img = cv2.imread(abs_path)
         if img is None:
-            return 0.5, "medium", {"error": "Image read error"}
+            return 0.0, "unusable", {
+                "resolution_score": 0.0,
+                "blur_score": 0.0,
+                "brightness_score": 0.0,
+                "contrast_score": 0.0,
+                "noise_score": 0.0,
+                "overall_quality": 0.0,
+                "classification": "unusable",
+                "is_usable": False,
+                "error": "Image read failure"
+            }
 
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         h, w = gray.shape
 
-        # 1. Blur score via Laplacian variance
-        blur_score = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        # 1. Resolution score (target 1080p / 2MP+)
+        res_pixels = h * w
+        resolution_score = min(1.0, round(res_pixels / (1200.0 * 1600.0), 3))
 
-        # 2. Brightness (mean pixel value)
-        brightness = float(np.mean(gray))
+        # 2. Blur score (Laplacian variance)
+        lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        blur_score = min(1.0, round(lap_var / 250.0, 3))
 
-        # 3. Contrast (standard deviation of pixel values)
-        contrast = float(np.std(gray))
-
-        # 4. Resolution score
-        resolution_pixels = h * w
-        res_score = min(1.0, resolution_pixels / (1200 * 1600)) # 1.0 if >= ~2MP
-
-        # Normalize individual scores into sub-indices (0 to 1)
-        blur_idx = min(1.0, blur_score / 300.0) # >300 is crisp
-        
-        # Brightness penalty if under 50 or over 220
-        bright_idx = 1.0
-        if brightness < self.low_bright_threshold:
-            bright_idx = max(0.2, brightness / self.low_bright_threshold)
-        elif brightness > self.high_bright_threshold:
-            bright_idx = max(0.2, (255 - brightness) / (255 - self.high_bright_threshold))
-
-        contrast_idx = min(1.0, contrast / 70.0)
-
-        # Composite overall quality score (0.0 - 1.0)
-        quality_score = float(round(0.4 * blur_idx + 0.25 * bright_idx + 0.2 * contrast_idx + 0.15 * res_score, 2))
-
-        # Classify difficulty based on quality score
-        if quality_score >= 0.75:
-            difficulty = "easy"
-        elif quality_score >= 0.50:
-            difficulty = "medium"
+        # 3. Brightness score (mean pixel intensity)
+        mean_bright = float(np.mean(gray))
+        if mean_bright < 50:
+            brightness_score = round(max(0.1, mean_bright / 50.0), 3)
+        elif mean_bright > 220:
+            brightness_score = round(max(0.1, (255.0 - mean_bright) / 35.0), 3)
         else:
+            brightness_score = 1.0
+
+        # 4. Contrast score (std dev of pixel intensity)
+        std_contrast = float(np.std(gray))
+        contrast_score = min(1.0, round(std_contrast / 65.0, 3))
+
+        # 5. Noise score (high-frequency noise estimate via median difference)
+        blurred = cv2.medianBlur(gray, 3)
+        noise_var = float(np.mean(np.abs(gray.astype(np.float32) - blurred.astype(np.float32))))
+        noise_score = max(0.1, round(1.0 - (noise_var / 25.0), 3))
+
+        # 6. Overall Quality Score
+        overall_quality = round(
+            0.30 * blur_score +
+            0.25 * contrast_score +
+            0.20 * brightness_score +
+            0.15 * resolution_score +
+            0.10 * noise_score,
+            3
+        )
+
+        # 7. Classification
+        if res_pixels < (150 * 150) or overall_quality < 0.20:
+            classification = "unusable"
             difficulty = "hard"
+            is_usable = False
+        elif overall_quality >= 0.85:
+            classification = "excellent"
+            difficulty = "easy"
+            is_usable = True
+        elif overall_quality >= 0.70:
+            classification = "good"
+            difficulty = "easy"
+            is_usable = True
+        elif overall_quality >= 0.50:
+            classification = "acceptable"
+            difficulty = "medium"
+            is_usable = True
+        else:
+            classification = "poor"
+            difficulty = "hard"
+            is_usable = True
 
         metrics = {
-            "blur_laplacian_var": round(blur_score, 2),
-            "brightness": round(brightness, 2),
-            "contrast": round(contrast, 2),
-            "resolution": f"{w}x{h}",
-            "quality_score": quality_score,
-            "difficulty": difficulty
+            "resolution_score": resolution_score,
+            "blur_score": blur_score,
+            "brightness_score": brightness_score,
+            "contrast_score": contrast_score,
+            "noise_score": noise_score,
+            "overall_quality": overall_quality,
+            "classification": classification,
+            "difficulty": difficulty,
+            "is_usable": is_usable,
+            "image_dimensions": f"{w}x{h}",
+            "laplacian_var": round(lap_var, 2)
         }
 
-        return quality_score, difficulty, metrics
+        return overall_quality, difficulty, metrics
 
 difficulty_service = DifficultyService()

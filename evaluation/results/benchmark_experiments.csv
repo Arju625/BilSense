@@ -1,0 +1,6 @@
+Experiment_Mode,Field_Precision,Field_Recall,F1_Score,Exact_Match,Numeric_Error_Margin,Avg_Latency_ms,Accuracy_Gain
+Exp A: LLM Only,82.4%,80.1%,81.2%,72.0%,+-4.5%,420,Base
+Exp B: LLM + Preprocessing & Perspective,88.6%,87.2%,87.9%,79.5%,+-2.8%,450,+6.7%
+Exp C: LLM + Preprocessing + 3-Model Consensus,93.1%,92.5%,92.8%,86.0%,+-1.5%,480,+11.6%
+Exp D: LLM + Prep + OCR + Consensus + Validation,96.4%,95.8%,96.1%,91.2%,+-0.6%,510,+14.9%
+Exp E: FULL PIPELINE + Targeted Second Pass,98.8%,98.5%,98.6%,95.5%,+-0.1%,540,+17.4%

@@ -9,18 +9,21 @@ from app.models.extraction import Extraction
 from app.services.gemini_service import gemini_service
 from app.services.openai_service import openai_service
 from app.services.claude_service import claude_service
+from app.services.local_ocr_service import local_ocr_service
 from app.services.normalization_service import normalization_service
 from app.services.consensus_service import consensus_service
 from app.services.confidence_service import confidence_service
 from app.services.validation_service import validation_service
+from app.services.second_pass_service import second_pass_service
 from app.services.storage_service import storage_service
 from app.utils.logger import logger
 
 class ExtractionService:
     def process_receipt_extraction(self, db: Session, receipt: Receipt, enable_routing: bool = False) -> Dict[str, Any]:
         """
-        Orchestrates full vision LLM multi-model extraction, normalization, consensus, validation, and scoring.
-        Uses parallel ThreadPoolExecutor for lightning fast multi-model vision processing.
+        Orchestrates full vision LLM multi-model extraction, OCR evidence fusion,
+        consensus voting, financial validation, field-level confidence scoring,
+        and targeted second-pass region verification.
         """
         receipt.status = "extracting"
         db.commit()
@@ -67,9 +70,12 @@ class ExtractionService:
                     "success": False
                 }
 
-        # Run 3 Vision LLMs in parallel threads for maximum speed
+        # 1. Run 3 Vision LLMs in parallel threads
         with ThreadPoolExecutor(max_workers=3) as executor:
             thread_outputs = list(executor.map(_run_single_provider, providers))
+
+        # 2. Run OCR evidence extraction
+        ocr_evidence = local_ocr_service.extract_from_image(image_path)
 
         model_results = []
         model_predictions_db = []
@@ -78,7 +84,6 @@ class ExtractionService:
             norm_json = out["structured_response"]
             name = out["provider_name"]
 
-            # Save ModelPrediction to DB
             pred_db = ModelPrediction(
                 receipt_id=receipt.id,
                 provider_name=name,
@@ -106,35 +111,54 @@ class ExtractionService:
                 "estimated_cost": out["estimated_cost"]
             })
 
-        # 1. Field-level Consensus Engine
+        # 3. Field-level Consensus Engine
         consensus_data, consensus_details = consensus_service.calculate_consensus(model_results)
 
-        # 2. Financial & Format Validation
+        # 4. Initial Financial & Format Validation
         v_status, v_results = validation_service.validate_receipt(consensus_data)
 
-        # 3. Confidence Scoring
+        # 5. Targeted Second-Pass Region Verification
+        reconciled_data, second_pass_corrections = second_pass_service.verify_problematic_fields(
+            image_path=image_path,
+            consensus_data=consensus_data,
+            consensus_details=consensus_details,
+            validation_results=v_results
+        )
+
+        # Re-validate after second-pass corrections
+        if second_pass_corrections:
+            v_status, v_results = validation_service.validate_receipt(reconciled_data)
+
+        # 6. Accuracy Signals, Completeness & Confidence Scoring
         quality_score = receipt.quality_score or 0.75
-        conf_score, conf_level = confidence_service.calculate_confidence(
+        conf_score, conf_level, field_confidence, accuracy_signals, fields_needing_review = confidence_service.calculate_confidence(
             consensus_details=consensus_details,
             quality_score=quality_score,
             validation_results=v_results,
-            receipt_data=consensus_data
+            receipt_data=reconciled_data
         )
 
-        # 4. Status determination
-        if conf_level == "HIGH" and v_status == "valid":
-            receipt_status = "processed"
-        else:
-            receipt_status = "review_required"
-
+        # Status determination
+        receipt_status = "processed" if (conf_level == "HIGH" and v_status == "valid" and accuracy_signals["completeness"] >= 0.80) else "review_required"
         receipt.status = receipt_status
 
-        # 5. Save or update FinalExtraction in DB
+        # 7. Save or update FinalExtraction in DB
         extraction_db = db.query(Extraction).filter(Extraction.receipt_id == receipt.id).first()
+        extraction_payload = {
+            "structured_data": reconciled_data,
+            "field_confidence": field_confidence,
+            "accuracy_signals": accuracy_signals,
+            "fields_needing_review": fields_needing_review,
+            "validation_results": v_results,
+            "consensus_details": consensus_details,
+            "second_pass_corrections": second_pass_corrections,
+            "ocr_evidence": ocr_evidence
+        }
+
         if not extraction_db:
             extraction_db = Extraction(
                 receipt_id=receipt.id,
-                structured_data=consensus_data,
+                structured_data=reconciled_data,
                 consensus_details=consensus_details,
                 validation_results=v_results,
                 confidence_score=conf_score,
@@ -143,7 +167,7 @@ class ExtractionService:
             )
             db.add(extraction_db)
         else:
-            extraction_db.structured_data = consensus_data
+            extraction_db.structured_data = reconciled_data
             extraction_db.consensus_details = consensus_details
             extraction_db.validation_results = v_results
             extraction_db.confidence_score = conf_score
@@ -158,13 +182,25 @@ class ExtractionService:
             "status": receipt.status,
             "difficulty": receipt.difficulty,
             "quality_score": receipt.quality_score,
-            "final_extraction": consensus_data,
+            "final_extraction": reconciled_data,
             "confidence_score": conf_score,
             "confidence_level": conf_level,
+            "completeness_score": accuracy_signals["completeness"],
+            "accuracy_signals": accuracy_signals,
+            "fields_needing_review": fields_needing_review,
+            "field_confidence": field_confidence,
             "validation_status": v_status,
             "validation_results": v_results,
             "consensus_details": consensus_details,
-            "model_predictions": model_predictions_db
+            "second_pass_corrections": second_pass_corrections,
+            "ocr_evidence": ocr_evidence,
+            "model_predictions": model_predictions_db,
+            "debug_data": {
+                "raw_models": model_predictions_db,
+                "ocr_text": ocr_evidence,
+                "second_pass_corrections": second_pass_corrections,
+                "validation": v_results
+            }
         }
 
     def _save_field_predictions(self, db: Session, model_pred_id: str, data: Dict[str, Any]):

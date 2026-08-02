@@ -15,12 +15,21 @@ class OpenRouterService:
     def extract_receipt(self, image_path: str, model_name: str = "openai/gpt-4o-mini") -> Tuple[Dict[str, Any], float, int, int, float, str]:
         """
         Extracts receipt information using OpenRouter Vision Models (GPT-4o-mini, Qwen 2 VL).
+        Dynamically detects correct MIME type (image/png, image/jpeg, image/webp).
         """
         start_time = time.time()
         key = os.getenv("OPENROUTER_API_KEY") 
 
         if not key:
             raise ValueError("OpenRouter API key is missing.")
+
+        ext = os.path.splitext(image_path)[1].lower()
+        if ext == ".png":
+            mime_type = "image/png"
+        elif ext == ".webp":
+            mime_type = "image/webp"
+        else:
+            mime_type = "image/jpeg"
 
         with open(image_path, "rb") as f:
             b64_img = base64.b64encode(f.read()).decode("utf-8")
@@ -38,7 +47,6 @@ class OpenRouterService:
             "qwen/qwen-2-vl-72b-instruct"
         ]
 
-        # Deduplicate while preserving order
         seen = set()
         vision_models_to_try = [m for m in vision_models_to_try if not (m in seen or seen.add(m))]
 
@@ -54,7 +62,7 @@ class OpenRouterService:
                                 {"type": "text", "text": RECEIPT_EXTRACTION_PROMPT},
                                 {
                                     "type": "image_url",
-                                    "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}
+                                    "image_url": {"url": f"data:{mime_type};base64,{b64_img}"}
                                 }
                             ]
                         }
