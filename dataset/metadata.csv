@@ -1,0 +1,6 @@
+receipt_id,category,handwriting_quality,has_gstin,item_count,date_format,ground_truth_path
+rcpt_001,clean_handwriting,good,true,3,DD/MM/YYYY,dataset/ground_truth/rcpt_001.json
+rcpt_002,messy_handwriting,fair,true,4,DD-MM-YYYY,dataset/ground_truth/rcpt_002.json
+rcpt_003,printed_plus_handwritten,good,false,2,DD/MM/YY,dataset/ground_truth/rcpt_003.json
+rcpt_004,blurry,poor,true,1,DD-MM-YYYY,dataset/ground_truth/rcpt_004.json
+rcpt_005,low_lighting,fair,true,5,YYYY-MM-DD,dataset/ground_truth/rcpt_005.json
